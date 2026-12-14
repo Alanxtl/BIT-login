@@ -1,0 +1,16 @@
+[Unit]
+Description=BIT campus network login
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+StateDirectory=bit-login
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/bit-login --config /etc/campus-login/config.toml ensure
+TimeoutStartSec=15min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+UMask=0077

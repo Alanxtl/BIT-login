@@ -1,0 +1,25 @@
+[portal]
+host = "10.0.0.55"
+
+[service]
+interval_secs = 300
+cooldown_secs = 1800
+
+# 多账号时启用调度，再添加 B、C 等。每个启用的账号都将被实际登录。
+[scheduler]
+auto_switch = false
+quota_gib = 300
+max_age_secs = 86400
+buffer = 5
+# interface = "eno1"
+
+# 单账号只需取消下面三行的注释并填入凭据。不要把填好的文件提交到仓库。
+# [accounts.A]
+# username = '学号'
+# password = '密码'
+
+# [accounts.B]
+# username = '另一个学号'
+# password = '另一个密码'
+# reserve = 180
+# server_cap = 40

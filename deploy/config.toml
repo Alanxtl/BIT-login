@@ -1,0 +1,23 @@
+# 请在安装后的 /etc/campus-login/config.toml 中填写，文件权限 0600。
+[accounts.A]
+username = ''
+password = ''
+reserve = 180
+server_cap = 40
+
+# [accounts.B]
+# username = ''
+# password = ''
+# reserve = 180
+# server_cap = 40
+
+[scheduler]
+auto_switch = false
+quota_gib = 300
+max_age_secs = 86400
+buffer = 5
+state_dir = "/var/lib/bit-login"
+# interface = "eno1"
+
+[service]
+fail_mark = "/run/campus-login.last_fail"

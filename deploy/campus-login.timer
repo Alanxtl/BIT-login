@@ -1,0 +1,10 @@
+[Unit]
+Description=Run BIT campus login periodically
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=5min
+Unit=campus-login.service
+
+[Install]
+WantedBy=timers.target

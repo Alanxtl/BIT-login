@@ -1,238 +1,117 @@
-# BIT 校园网 Login, But Less Painful
+# BIT Login
 
-北京理工大学校园网官方登录脚本太烂了。于是我把它逆向了。
+睡前让实验室服务器下个 80 GB 的数据集，第二天一看，只有 4 KB。
 
-不是那种“有点粗糙”的烂，报错不说人话、想挂后台还得先和它搏斗一轮的烂。所以这里放一个更适合人类使用的北理工 SRun4K 登录脚本：单文件、零第三方依赖，拿学号和密码登录。
+北理工的压缩算法已经这么先进了？
 
-该脚本能完全替代 http://10.0.0.55/download/download_client.html 所提供的登录脚本，已测试 Linux / Windows 环境。
+哦，下的是校园网登录页面。
 
-理论上支持所有使用 深澜软件 的网络登录。
+于是有了这个给北理工校园网写的 Rust 命令行工具。能登录、查剩余流量，掉线了还能自己登回去。**服务器可以自己上网了，我可以回宿舍了。**
 
+## 先把网连上
 
+去 [Releases](https://github.com/Alanxtl/BIT-login/releases) 下载 `bit-login-linux-x86_64.tar.gz`。不用装 Rust。服务器已经断网了？用电脑下好再传过去，别为难它。
 
-## 功能
+Windows x86_64 用户下载 `bit-login-windows-x86_64.zip`，解压后在 PowerShell 中运行 `.\bit-login.exe init-config`，后续命令把 `./bit-login` 换成 `.\bit-login.exe` 即可。
 
-- 登录校园网
-- 检查 portal 是否可达
-- 登出
-- keepalive 掉线重登
-- 自动解析 `ip` 和 `acid`
-- 自动尝试 BIT 常见 portal 入口
-- 支持配置文件、环境变量、命令行参数
-- Debug 输出会隐藏密码
-
-## 运行
+下面以 Linux x86_64 为例。在压缩包所在目录打开 Bash，解压后就能登录。
 
 ```bash
-python3 srun.py login -u 学号 -p 密码
+mkdir -p bit-login-linux
+tar -xzf bit-login-linux-x86_64.tar.gz -C bit-login-linux
+cd bit-login-linux
+
+./bit-login init-config
 ```
 
-常用命令：
+打开 `~/.config/srun-login/config.toml`，取消 `[accounts.A]` 及其下方两行的注释，填好自己的学号和密码。
+
+```toml
+[accounts.A]
+username = '你的学号'
+password = '你的密码'
+```
+
+密码是明文，别把填好的配置传到仓库。Linux 下 `init-config` 会把权限设为 0600。
 
 ```bash
-python3 srun.py login -u 学号 -p 密码
-python3 srun.py check
-python3 srun.py logout -u 学号
-python3 srun.py keepalive -u 学号 -p 密码 --interval 300
-python3 srun.py --help
+./bit-login login
+./bit-login check
 ```
 
-`check` 会查询 `/cgi-bin/rad_user_info`，输出当前设备是否已经在线：
+看到下面这行就说明认证成功了。剩余流量仅供展示，具体还剩多少，取决于你这个月下了几个数据集。
 
 ```text
-online: 学号 @ 在线IP @ 套餐 @ 剩余流量 295.33 GiB @ 剩余时长 不限时
+online: 学号 @ 10.1.2.3 @ 学生套餐 @ 剩余流量 295.33 GiB @ 剩余时长 不限时
 ```
 
-如果返回 `offline: ...`，说明当前设备还没通过认证。
+## 我去上课了，掉线怎么办？
 
-## 配置文件
-
-生成默认配置：
+在刚才的终端里跑这一条就行。
 
 ```bash
-python3 srun.py init-config
+./bit-login keepalive
 ```
 
-默认路径：
+单账号默认每 5 分钟查一次，确认掉线才重登。登录失败就歇 30 分钟，给你留点时间想想是不是刚改过统一身份认证密码。
 
-```text
-~/.config/srun-login/config.json
-```
+关掉终端也想让它继续干活？看 [systemd 部署说明](deploy/README.md)。定时器每次调用 `./bit-login ensure` 检查一次，和 `keepalive` 二选一就够了。
 
-配置模板会包含：
-
-```json
-{
-  "protocol": "http",
-  "host": "10.0.0.55",
-  "username": "",
-  "password": "",
-  "acid": "auto",
-  "portal_path": "",
-  "ip": "",
-  "n": "200",
-  "type": "1",
-  "enc_ver": "srun_bx1",
-  "test_url": "http://www.baidu.com/"
-}
-```
-
-密码默认留空。要不要写进配置文件由你决定；不想落盘就每次用 `-p` 传。
-
-优先级：
-
-```text
-命令行参数 > 环境变量 > 配置文件 > 默认值
-```
-
-支持的环境变量：
+## 还有几个用得上的命令
 
 ```bash
-export SRUN_HOST=10.0.0.55
-export SRUN_USERNAME=你的学号
-export SRUN_PASSWORD=你的密码
-export SRUN_ACID=auto
-export SRUN_PORTAL_PATH=
-export SRUN_IP=
+./bit-login check        # 看看网还在不在，顺便看看流量还在不在
+./bit-login logout       # 主动下线，记得先停保活
+./bit-login validate     # 检查配置，拼错字段不用等到半夜才发现
 ```
 
-然后：
+想改认证地址、检查间隔或冷却时间，照着[配置模板](config.example.toml)改就行。
 
-```bash
-python3 srun.py login
+## 多账号自动切换
+
+实验室三个人，服务器下了三个数据集。月底一看，怎么只有我被限速了？
+
+每人留一份给自己用，再给服务器设个月预算。只添加本人授权、学校允许用于服务器且有空余设备名额的账号。个人配置在 `~/.config/srun-login/config.toml`，[systemd 部署](deploy/README.md)使用 `/etc/campus-login/config.toml`。修改已有配置段，别重复写两次 `[scheduler]`。
+
+```toml
+[accounts.A]
+username = '学号A'
+password = '密码A'
+reserve = 180
+server_cap = 40
+
+[accounts.B]
+username = '学号B'
+password = '密码B'
+reserve = 150
+server_cap = 60
+
+[scheduler]
+auto_switch = true
+quota_gib = 300
+buffer = 5
+max_age_secs = 86400
+# interface = "eno1"
 ```
 
-## acid 和 ip
+A 给自己留 180 GiB，服务器月预算 40 GiB。快到保护线时，程序会优先选择可用预算最多的账号。全员到线时保留当前连接，可能动用个人预留。将某个账号的 `enabled` 设为 `false` 可停用它。
 
-默认会从 portal 页面自动解析 `ip` 和 `acid`。脚本支持官方客户端那套 `/index_1.html` 解析方式，也支持页面里的 `acid: "1"`。如果页面没写 `acid`，脚本会按 BIT 默认值 `1` 来，不用手动传。
+门户未返回余额时，程序用套餐额度减去已用量估算。Linux 按网卡接收流量记账，可能包含内网流量。多网卡时请指定校园网 `interface`。
 
-如果登录成功但不能上网，或者你的接入点确实不是 `1`，再手动指定：
+## 怎么查余额
 
-```bash
-python3 srun.py login -u 学号 -p 密码 --acid 1
-```
+| 命令 | 会不会切号 |
+|---|---|
+| `./bit-login check` | 只查当前连接 |
+| `./bit-login plan` | 更新当前账号，按其他账号的缓存预演，不切号 |
+| `./bit-login refresh` | 逐个登录查询，最后尝试恢复原连接。原来离线就回到离线 |
+| `./bit-login ensure` | 刷新当前账号和缺少数据或到期的账号，执行调度 |
+| `./bit-login keepalive` | 默认每 5 分钟执行一次 ensure |
 
-如果出现“登录成功但不能上网”，优先怀疑 `acid` 不对。
+在服务器上运行时用 `sudo bit-login -c /etc/campus-login/config.toml refresh` 等命令。
 
-## portal 入口
+**轮登会短暂断网，SSH 也可能掉线。** 首次运行和缓存到期时会轮登查询，缓存默认有效 24 小时。
 
-脚本会自动尝试这些入口：
+## 致谢
 
-```text
-/srun_portal_pc.php
-/srun_portal_pc?ac_id=1&theme=bit
-/index.html
-/
-```
-
-如果你的校园网入口比较有个性，也可以手动指定：
-
-```bash
-python3 srun.py check --host 10.0.0.55 --portal-path '/srun_portal_pc?ac_id=1&theme=bit'
-python3 srun.py login -u 学号 -p 密码 --host 10.0.0.55 --portal-path '/srun_portal_pc?ac_id=1&theme=bit'
-```
-
-## Keepalive
-
-后台保活：
-
-```bash
-nohup python3 srun.py keepalive -u 学号 -p 密码 --host 10.0.0.55 --interval 300 > srun.log 2>&1 &
-```
-
-它会定期检查网络，不通就重新登录。默认测试 URL 是：
-
-```text
-http://www.baidu.com/
-```
-
-也可以换：
-
-```bash
-python3 srun.py keepalive -u 学号 -p 密码 --test-url http://connectivitycheck.gstatic.com/generate_204
-```
-
-## systemd 示例
-
-Windows 开机自启可参考 https://www.cnblogs.com/RainFate/p/14214274.html
-
-新建：
-
-```text
-~/.config/systemd/user/srun-login.service
-```
-
-内容：
-
-```ini
-[Unit]
-Description=SRun campus network keepalive
-After=network-online.target
-
-[Service]
-Type=simple
-WorkingDirectory=%h/path/to/project
-ExecStart=python3 srun.py keepalive --interval 300
-Restart=always
-RestartSec=10
-Environment=SRUN_HOST=10.0.0.55
-Environment=SRUN_USERNAME=你的学号
-Environment=SRUN_PASSWORD=你的密码
-
-[Install]
-WantedBy=default.target
-```
-
-启用：
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now srun-login.service
-```
-
-看日志：
-
-```bash
-journalctl --user -u srun-login.service -f
-```
-
-## 协议说明
-
-脚本实现的是常见 SRun4K 流程：
-
-1. 打开 portal 页面，解析 `ip` 和 `acid`
-2. 请求 `/cgi-bin/get_challenge` 获取 token
-3. 生成 `{MD5}` 密码字段
-4. 生成 `{SRBX1}` 的 `info`
-5. 计算 `chksum`
-6. 请求 `/cgi-bin/srun_portal?action=login`
-
-用户名就是你输入的完整用户名，通常是学号。
-
-## Debug
-
-```bash
-python3 srun.py login -u 学号 -p 密码 --debug
-```
-
-Debug 会打印更多响应信息，但密码会显示为：
-
-```text
-<redacted>
-```
-
-## 测试
-
-```bash
-python3 -m unittest tests.test_srun -v
-```
-
-## 免责声明
-
-这个脚本只是把你自己的账号密码自动提交给校园网认证系统，不提供绕过认证、破解账号、规避计费之类的功能。它的目标很朴素：让 Linux 下登录校园网别再像拆盲盒。
-
-## 感谢
-
-- https://github.com/SpadgerBoy/BIT-srun-login-script
-- https://github.com/coffeehat/BIT-srun-login-script
-- https://github.com/AdamXuD/Sztu-srun-login-script
+感谢 [SpadgerBoy](https://github.com/SpadgerBoy/BIT-srun-login-script)、[coffeehat](https://github.com/coffeehat/BIT-srun-login-script) 和 [AdamXuD](https://github.com/AdamXuD/Sztu-srun-login-script) 的校园网登录脚本。
