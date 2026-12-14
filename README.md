@@ -110,9 +110,27 @@ A 给自己留 180 GiB，服务器月预算 40 GiB。快到保护线时，程序
 | `./bit-login ensure` | 刷新当前账号和缺少数据或到期的账号，执行调度 |
 | `./bit-login keepalive` | 默认每 5 分钟执行一次 ensure |
 
-在服务器上运行时用 `sudo bit-login -c /etc/campus-login/config.toml refresh` 等命令。
+Linux 下，`sudo bit-login validate` 优先检查 `/etc/campus-login/config.toml`，显示实际路径、账号总数和启用数量。普通用户优先用个人配置。`-c` 指定的路径始终优先。`bit-login check` 无需读取受保护的密码文件也能检查默认门户。
 
 **轮登会短暂断网，SSH 也可能掉线。** 首次运行和缓存到期时会轮登查询，缓存默认有效 24 小时。
+
+## 遇到 hold: unmanaged session 怎么办？
+
+服务器当前登录的账号不在配置里，默认保留连接。需要接管自己有权管理的服务器会话时，可以先预演。这里的 A 是配置中的目标别名。
+
+```bash
+sudo bit-login takeover --from 当前在线学号 --to A
+```
+
+`takeover` 默认只预演，追加 `--force` 才会切到目标账号。普通 `sudo bit-login refresh` 遇到未配置的账号会保持连接并提示原因。
+
+**强制刷新会断开当前连接，程序没有原账号的凭据可供回滚。** 目标登录失败可能导致 SSH 无法重连，请在本地控制台或有独立管理通道时操作。
+
+```bash
+sudo bit-login refresh --force --from 当前在线学号 --to A
+```
+
+程序复核当前学号和 IP 后，先接管到 A，再轮登查询其他已启用账号，最后尝试回到 A。省略 `--from` 时以首次查询到的学号为准，省略 `--to` 时按别名字典序选第一个已启用且不在冷却期的账号。强制选项只对本次命令有效，定时任务始终保留未纳管会话。
 
 ## 致谢
 

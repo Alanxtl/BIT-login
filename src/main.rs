@@ -19,6 +19,7 @@ use time::OffsetDateTime;
 #[derive(Parser)]
 #[command(version, about = "BIT SRun campus login")]
 struct Cli {
+    /// Override automatic user/system config discovery
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
     #[arg(short, long, global = true)]
@@ -57,7 +58,29 @@ enum Command {
     /// Preview scheduling without switching
     Plan,
     /// Refresh all enabled accounts (temporarily disconnects the server)
-    Refresh,
+    Refresh {
+        /// Replace an unmanaged session. May disconnect SSH with no rollback.
+        #[arg(long)]
+        force: bool,
+        /// Only take over if this exact username is online
+        #[arg(long, requires = "force")]
+        from: Option<String>,
+        /// Account alias to keep online after forced takeover
+        #[arg(long, requires = "force")]
+        to: Option<String>,
+    },
+    /// Preview replacement of an unmanaged session. --force disconnects it.
+    Takeover {
+        /// Expected current portal username
+        #[arg(long)]
+        from: String,
+        /// Enabled account alias in config.toml
+        #[arg(long)]
+        to: String,
+        /// Disconnect the current session even though it cannot be restored
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 fn default_path() -> PathBuf {
@@ -66,6 +89,30 @@ fn default_path() -> PathBuf {
         .unwrap_or_else(|| ".".into());
     PathBuf::from(home).join(".config/srun-login/config.toml")
 }
+fn discover(cli: &Cli) -> Result<PathBuf> {
+    if let Some(path) = &cli.config {
+        return Ok(path.clone());
+    }
+    let personal = default_path();
+    if matches!(cli.command, Command::InitConfig) {
+        return Ok(personal);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let root = fs::metadata("/proc/self")?.uid() == 0;
+        let system = PathBuf::from("/etc/campus-login/config.toml");
+        config::resolve_path(
+            personal,
+            system,
+            root,
+            matches!(cli.command, Command::Check),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok(personal)
+}
+
 fn clear_mark(mark: &Path) -> Result<()> {
     match fs::symlink_metadata(mark) {
         Ok(meta) => ensure!(
@@ -148,7 +195,7 @@ fn ensure_online(client: &Client, c: &Config, cli: &Cli, mark: &Path) -> Result<
 }
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let path = cli.config.clone().unwrap_or_else(default_path);
+    let path = discover(&cli)?;
     if matches!(cli.command, Command::InitConfig) {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -164,7 +211,12 @@ fn main() -> Result<()> {
         println!("created {}", path.display());
         return Ok(());
     }
-    let mut c = Config::load(&path, cli.config.is_some())?;
+    let required = cli.config.is_some()
+        || matches!(
+            cli.command,
+            Command::Validate | Command::Refresh { .. } | Command::Takeover { .. } | Command::Plan
+        );
+    let mut c = Config::load(&path, required)?;
     for (opt, field) in [
         (&cli.host, &mut c.portal.host),
         (&cli.ip, &mut c.portal.ip),
@@ -199,7 +251,18 @@ fn main() -> Result<()> {
     };
     match cli.command {
         Command::InitConfig => unreachable!(),
-        Command::Validate => println!("valid configuration, {} account policies", c.accounts.len()),
+        Command::Validate => {
+            let enabled = c.accounts.values().filter(|b| b.enabled).count();
+            println!(
+                "config: {}\naccounts: {} total, {} enabled",
+                fs::canonicalize(&path)?.display(),
+                c.accounts.len(),
+                enabled
+            );
+            if enabled == 0 {
+                println!("warning: no enabled account; automatic login unavailable");
+            }
+        }
         Command::Check => match client.check()? {
             Some(s) => {
                 let mut message = s.display();
@@ -237,7 +300,38 @@ fn main() -> Result<()> {
             );
         }
         Command::Plan => automatic::run(&client, &c, &path, automatic::Mode::Plan)?,
-        Command::Refresh => automatic::run(&client, &c, &path, automatic::Mode::Refresh)?,
+        Command::Takeover {
+            ref from,
+            ref to,
+            force,
+        } => {
+            ensure!(cli.username.is_none(), "use --from and --to for takeover");
+            automatic::run(
+                &client,
+                &c,
+                &path,
+                automatic::Mode::Takeover { from, to, force },
+            )?;
+        }
+        Command::Refresh {
+            force,
+            ref from,
+            ref to,
+        } => {
+            ensure!(
+                cli.username.is_none(),
+                "refresh uses configured accounts; use --from and --to with --force"
+            );
+            let mode = if force {
+                automatic::Mode::ForceRefresh {
+                    from: from.as_deref(),
+                    to: to.as_deref(),
+                }
+            } else {
+                automatic::Mode::Refresh
+            };
+            automatic::run(&client, &c, &path, mode)?;
+        }
     }
     Ok(())
 }

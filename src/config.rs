@@ -202,3 +202,48 @@ impl Config {
         Ok(())
     }
 }
+
+// A protected system config must not look like an empty account list.
+// Basic status checks in /etc/bash.bashrc can still use portal defaults.
+#[cfg(any(target_os = "linux", test))]
+pub fn resolve_path(
+    personal: PathBuf,
+    system: PathBuf,
+    root: bool,
+    check: bool,
+) -> Result<PathBuf> {
+    if !root && personal.try_exists()? {
+        return Ok(personal);
+    }
+    match fs::File::open(&system) {
+        Ok(_) => Ok(system),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(personal),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && check && !root => {
+            Ok(personal)
+        }
+        Err(e) => Err(e).with_context(|| {
+            format!(
+                "cannot read {}; use sudo bit-login validate or specify -c",
+                system.display()
+            )
+        }),
+    }
+}
+
+#[test]
+fn config_discovery_preserves_priority() {
+    let personal = PathBuf::from("Cargo.toml");
+    let system = PathBuf::from("config.example.toml");
+    let absent = PathBuf::from("target/no-user-config-here.toml");
+    for (user, global, root, expected) in [
+        (&personal, &system, false, &personal),
+        (&personal, &system, true, &system),
+        (&absent, &system, false, &system),
+        (&personal, &absent, true, &personal),
+    ] {
+        assert_eq!(
+            &resolve_path(user.clone(), global.clone(), root, false).unwrap(),
+            expected
+        );
+    }
+}

@@ -16,9 +16,11 @@ sudoedit /etc/campus-login/config.toml
 ## 2. 检查配置和当前连接
 
 ```bash
-sudo bit-login -c /etc/campus-login/config.toml validate
-sudo bit-login -c /etc/campus-login/config.toml check
+sudo bit-login validate
+sudo bit-login check
 ```
+
+使用 `sudo` 时优先读取系统配置，`validate` 会列出实际路径和账号数量。遇到 `hold: unmanaged session` 表示当前账号不在配置中，程序会保留连接。
 
 多账号模式首次运行会依次登录候选账号查余额，**可能中断 SSH**。建议在本地控制台或独立管理网络上首次启动。只想看当前状态就用 `check`。
 

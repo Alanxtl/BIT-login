@@ -33,7 +33,7 @@ pub fn quota(session: &Session, limit: f64) -> Option<f64> {
     Some((limit - used as f64 / GIB).max(0.))
 }
 
-fn counter(c: &Config, s: &Session) -> Result<(String, u64)> {
+pub(crate) fn counter(c: &Config, s: &Session) -> Result<(String, u64)> {
     #[cfg(target_os = "linux")]
     {
         let iface = match &c.scheduler.interface {

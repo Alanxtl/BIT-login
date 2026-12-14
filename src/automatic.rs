@@ -67,8 +67,17 @@ fn ip_of(session: &Session) -> Result<&str> {
     Ok(ip)
 }
 
-#[derive(PartialEq)]
-pub enum Mode {
+#[derive(PartialEq, Clone, Copy)]
+pub enum Mode<'a> {
+    ForceRefresh {
+        from: Option<&'a str>,
+        to: Option<&'a str>,
+    },
+    Takeover {
+        from: &'a str,
+        to: &'a str,
+        force: bool,
+    },
     Plan,
     Ensure,
     Refresh,
@@ -150,7 +159,7 @@ impl Manager<'_> {
         }
         decide(self.c, input, now())
     }
-    fn execute(&mut self, mode: Mode) -> Result<()> {
+    fn execute(&mut self, mode: Mode<'_>) -> Result<()> {
         // A budget limits sharing, not a single account's own connectivity.
         let mut enabled = self.c.accounts.iter().filter(|(_, b)| b.enabled);
         if mode != Mode::Refresh
@@ -277,8 +286,12 @@ impl Manager<'_> {
     }
 }
 
-pub fn run(client: &Client, c: &Config, config_path: &Path, mode: Mode) -> Result<()> {
-    ensure!(!c.accounts.is_empty(), "configure accounts first");
+pub fn run(client: &Client, c: &Config, config_path: &Path, mode: Mode<'_>) -> Result<()> {
+    ensure!(
+        !c.accounts.is_empty(),
+        "no accounts configured in {}; add [accounts.A] first",
+        config_path.display()
+    );
     let dir = c
         .scheduler
         .state_dir
@@ -311,11 +324,101 @@ pub fn run(client: &Client, c: &Config, config_path: &Path, mode: Mode) -> Resul
         );
     }
     let mut usage = Usage::load(&dir, c, now())?;
-    let active = if let Some(session) = client.check()? {
+    let mut session = client.check()?;
+    let takeover = match mode {
+        Mode::Takeover { from, to, force } => Some((from.to_owned(), to.to_owned(), force)),
+        Mode::ForceRefresh { from, to } => {
+            if let Some(first) = session.as_ref()
+                && !accounts.values().any(|a| a.user == first.user)
+            {
+                ensure!(
+                    from.is_none_or(|u| u == first.user),
+                    "online username differs from --from"
+                );
+                let alias = if let Some(name) = to {
+                    name.to_owned()
+                } else {
+                    let mut available = None;
+                    for (name, a) in &accounts {
+                        if a.password.is_some() && !a.cooling(c)? {
+                            available = Some(name.clone());
+                            break;
+                        }
+                    }
+                    available
+                        .context("no enabled account outside cooldown; keeping current session")?
+                };
+                Some((first.user.clone(), alias, true))
+            } else {
+                ensure!(
+                    from.is_none() && to.is_none(),
+                    "expected an unmanaged session; stopped before login"
+                );
+                None
+            }
+        }
+        _ => None,
+    };
+    if let Some((from, to, force)) = takeover {
+        let first = session.context("no active session; use ensure")?;
+        ensure!(first.user == from, "online username differs from --from");
+        ensure!(
+            !accounts.values().any(|a| a.user == first.user),
+            "already managed; use ensure"
+        );
+        let target = accounts.get(&to).context("unknown target alias")?;
+        ensure!(
+            target.password.is_some() && !target.cooling(c)?,
+            "target disabled or cooling down"
+        );
+        let ip = ip_of(&first)?;
+        ensure!(
+            c.portal.ip.is_empty() || c.portal.ip == ip,
+            "configured IP differs from active IP"
+        );
+        if !force {
+            println!(
+                "preview: replace unmanaged session on {ip} with {to}; --force may disconnect SSH. No rollback credentials."
+            );
+            return Ok(());
+        }
+        // Preflight accounting and disk writes before the irreversible step.
+        crate::usage::counter(c, &first)?;
+        usage.disconnect();
+        usage.save(&dir)?;
+        let second = client
+            .check()?
+            .context("session disappeared before takeover")?;
+        ensure!(
+            second.user == from && ip_of(&second)? == ip,
+            "session changed before takeover"
+        );
+        target.mark()?;
+        let _logout = client.logout_at(&from, ip);
+        if verify(client)?.is_some() {
+            clear_mark(&target.marker)?;
+            bail!("logout unconfirmed; stopped before login");
+        }
+        let Some(online) = target.try_login(client)? else {
+            bail!("target login failed; previous unmanaged account cannot be restored");
+        };
+        usage.observe(c, &to, &online, now())?;
+        usage.save(&dir)?;
+        if matches!(mode, Mode::Takeover { .. }) {
+            println!("takeover: verified {to}");
+            return Ok(());
+        }
+        eprintln!("takeover: verified {to}; refreshing other accounts");
+        session = Some(online);
+    }
+    let active = if let Some(session) = session {
         let Some((name, _)) = accounts.iter().find(|(_, a)| a.user == session.user) else {
             usage.disconnect();
             usage.save(&dir)?;
-            println!("hold: unmanaged session");
+            println!(
+                "hold: unmanaged session; current username is not listed in {}. Connection preserved. Run bit-login check to identify it; no accounts were refreshed or switched.",
+                config_path.display()
+            );
             return Ok(());
         };
         usage.observe(c, name, &session, now())?;
@@ -333,5 +436,9 @@ pub fn run(client: &Client, c: &Config, config_path: &Path, mode: Mode) -> Resul
         active,
         usage,
     };
-    m.execute(mode)
+    m.execute(if matches!(mode, Mode::ForceRefresh { .. }) {
+        Mode::Refresh
+    } else {
+        mode
+    })
 }

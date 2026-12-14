@@ -409,3 +409,121 @@ fn adding_second_account_activates_default_scheduling() {
     assert!(out.status.success(), "{out:?}");
     assert!(paths[6].contains("username=xyz"));
 }
+
+const OTHER: &str = r#"{"error":"ok","user_name":"other","online_ip":"10.1.2.3","bytes_in":0}"#;
+#[test]
+fn takeover_preview_and_identity_guards() {
+    let f = automatic("takeover-preview");
+    let args = ["takeover", "--from", "other", "--to", "A"];
+    let (out, paths) = f.run(&args, &[OTHER]);
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("preview"));
+    assert_eq!(paths.len(), 1);
+    let force = ["takeover", "--from", "other", "--to", "A", "--force"];
+    for seq in [
+        vec![OFF],
+        vec![ON],
+        vec![OTHER, ON],
+        vec![
+            OTHER,
+            r#"{"error":"ok","user_name":"other","online_ip":"10.1.2.4"}"#,
+        ],
+    ] {
+        let (out, paths) = f.run(&force, &seq);
+        assert!(!out.status.success());
+        assert!(paths.iter().all(|path| path.contains("rad_user_info")));
+    }
+}
+#[test]
+fn takeover_verifies_target_and_stops_if_logout_fails() {
+    let f = automatic("takeover");
+    let args = ["takeover", "--from", "other", "--to", "B", "--force"];
+    let (out, paths) = f.run(&args, &[OTHER, OTHER, REJECT, OTHER]);
+    assert!(!out.status.success());
+    assert_eq!(paths.len(), 4);
+    let (out, paths) = f.run(&args, &[OTHER, OTHER, OK, OFF, PAGE, TOKEN, OK, ON_B]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(paths[2].contains("username=other") && paths[2].contains("ip=10.1.2.3"));
+    assert!(paths[6].contains("username=xyz"));
+}
+
+#[test]
+fn validate_names_config_and_counts_without_credentials() {
+    let f = automatic("validate_path");
+    let p = f.0.join("config.toml");
+    fs::write(
+        &p,
+        fs::read_to_string(&p)
+            .unwrap()
+            .replace("username = \"abc\"", "enabled=false, username = \"abc\""),
+    )
+    .unwrap();
+    let (out, _) = f.run(&["validate"], &[]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(&p.canonicalize().unwrap().display().to_string()));
+    assert!(stdout.contains("2 total, 1 enabled"));
+    assert!(!stdout.contains("demo") && !stdout.contains("abc"));
+}
+
+#[test]
+fn refresh_explains_unmanaged_and_preserves_it() {
+    let f = automatic("hold_message");
+    let (out, paths) = f.run(&["refresh"], &[OTHER]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.contains("not listed in config.toml") && stdout.contains("Connection preserved")
+    );
+    assert_eq!(paths.len(), 1);
+}
+
+#[test]
+fn forced_refresh_keeps_selected_alias() {
+    let f = automatic("force_alias");
+    let (out, paths) = f.run(
+        &["refresh", "--force", "--from", "other", "--to", "B"],
+        &[
+            OTHER, OTHER, OK, OFF, PAGE, TOKEN, OK, ON_B, ON_B, OK, OFF, PAGE, TOKEN, OK, ON, ON,
+            OK, OFF, PAGE, TOKEN, OK, ON_B,
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    for (index, user) in [(6, "xyz"), (13, "abc"), (20, "xyz")] {
+        assert!(paths[index].contains(&format!("username={user}")));
+    }
+    assert_eq!(String::from_utf8(out.stdout).unwrap().lines().count(), 2);
+}
+#[test]
+fn force_still_stops_on_mismatch_or_unknown_target() {
+    let f = automatic("force_guard");
+    for (args, replies) in [
+        (
+            vec!["refresh", "--force", "--from", "different"],
+            vec![OTHER],
+        ),
+        (vec!["refresh", "--force", "--to", "missing"], vec![OTHER]),
+        (vec!["refresh", "--force"], vec![OTHER, ON]),
+        (vec!["refresh", "--to", "B"], vec![]),
+        (vec!["refresh", "--force", "--to", "B"], vec![ON]),
+    ] {
+        let (out, paths) = f.run(&args, &replies);
+        assert!(!out.status.success());
+        assert!(paths.iter().all(|p| p.contains("rad_user_info")));
+    }
+}
+#[test]
+fn force_selects_first_eligible_alias_and_skips_disabled() {
+    let f = automatic("force_default");
+    let p = f.0.join("config.toml");
+    fs::write(
+        &p,
+        fs::read_to_string(&p)
+            .unwrap()
+            .replace("username = \"abc\"", "enabled=false, username = \"abc\""),
+    )
+    .unwrap();
+    let (out, paths) = f.run(
+        &["refresh", "--force"],
+        &[OTHER, OTHER, OK, OFF, PAGE, TOKEN, OK, ON_B],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(paths[6].contains("username=xyz"));
+}
