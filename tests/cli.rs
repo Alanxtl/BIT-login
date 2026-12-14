@@ -364,12 +364,13 @@ fn cached_switch_failure_restores_original() {
 }
 
 #[test]
-fn generated_template_defaults_to_single_account() {
+fn multi_account_template_accepts_one_account() {
     let f = Fixture::new("template");
     let path = f.0.join("config.toml");
     fs::remove_file(&path).unwrap();
     assert!(f.run(&["init-config"], &[]).0.status.success());
     let mut cfg = fs::read_to_string(&path).unwrap();
+    assert!(cfg.contains("auto_switch = true"));
     for prefix in ["[accounts.A]", "username = '学号'", "password = '密码'"] {
         cfg = cfg.replacen(&format!("# {prefix}"), prefix, 1);
     }
@@ -378,4 +379,33 @@ fn generated_template_defaults_to_single_account() {
     let (out, paths) = f.run(&["ensure"], &[OFF, PAGE, TOKEN, OK, ON]);
     assert!(out.status.success(), "{out:?}");
     assert!(paths[3].contains("username=abc"));
+}
+
+#[test]
+fn disabled_first_account_is_not_used_in_single_mode() {
+    let f = automatic("one_enabled");
+    let path = f.0.join("config.toml");
+    let cfg = fs::read_to_string(&path).unwrap().replacen(
+        "username = \"abc\"",
+        "enabled = false, username = \"abc\"",
+        1,
+    );
+    fs::write(&path, cfg).unwrap();
+    let (out, paths) = f.run(&["ensure"], &[OFF, PAGE, TOKEN, OK, ON_B]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(paths[3].contains("username=xyz"));
+    let (out, paths) = f.run(&["ensure"], &[ON_B]);
+    assert!(out.status.success() && paths.len() == 1);
+}
+#[test]
+fn adding_second_account_activates_default_scheduling() {
+    let f = automatic("two_enabled");
+    let path = f.0.join("config.toml");
+    let cfg = fs::read_to_string(&path)
+        .unwrap()
+        .replace("auto_switch = true", "");
+    fs::write(&path, cfg).unwrap();
+    let (out, paths) = f.run(&["ensure"], &[ON, ON, OK, OFF, PAGE, TOKEN, OK, ON_B]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(paths[6].contains("username=xyz"));
 }

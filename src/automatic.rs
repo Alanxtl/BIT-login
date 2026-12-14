@@ -69,7 +69,6 @@ fn ip_of(session: &Session) -> Result<&str> {
 
 #[derive(PartialEq)]
 pub enum Mode {
-    Single,
     Plan,
     Ensure,
     Refresh,
@@ -152,18 +151,39 @@ impl Manager<'_> {
         decide(self.c, input, now())
     }
     fn execute(&mut self, mode: Mode) -> Result<()> {
-        if mode == Mode::Single {
-            if self.active.is_some() {
+        // A budget limits sharing, not a single account's own connectivity.
+        let mut enabled = self.c.accounts.iter().filter(|(_, b)| b.enabled);
+        if mode != Mode::Refresh
+            && let Some((name, _)) = enabled.next()
+            && enabled.next().is_none()
+        {
+            let online = self.alias() == Some(name.as_str());
+            let cooling = !online && self.accounts[name].cooling(self.c)?;
+            if mode == Mode::Plan {
+                let action = if online {
+                    "keep"
+                } else if cooling {
+                    "idle"
+                } else if self.active.is_some() {
+                    "switch"
+                } else {
+                    "login"
+                };
+                println!(
+                    "{}",
+                    serde_json::json!({"action":action,"target":name,"reason":"single enabled account"})
+                );
+                return Ok(());
+            }
+            if online {
                 println!("online: existing session");
-                return Ok(());
-            }
-            let name = self.accounts.keys().next().context("no account")?.clone();
-            if self.accounts[&name].cooling(self.c)? {
+            } else if cooling {
+                self.leave()?;
                 println!("cooldown");
-                return Ok(());
+            } else {
+                ensure!(self.connect(name)?, "login failed; cooling down");
+                println!("success");
             }
-            ensure!(self.connect(&name)?, "login failed; cooling down");
-            println!("success");
             return Ok(());
         }
         let original = self.alias().map(str::to_owned);

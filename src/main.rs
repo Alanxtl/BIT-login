@@ -187,15 +187,13 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| path.with_extension("last_fail"));
     ensure!(mark != path, "cooldown marker conflicts with config");
     let tick = || {
-        if c.scheduler.auto_switch {
+        if !c.accounts.is_empty() && cli.username.is_none() {
+            automatic::run(&client, &c, &path, automatic::Mode::Ensure)
+        } else {
             ensure!(
-                cli.username.is_none(),
+                c.accounts.values().filter(|b| b.enabled).count() <= 1,
                 "automatic mode uses per-account credentials"
             );
-            automatic::run(&client, &c, &path, automatic::Mode::Ensure)
-        } else if c.accounts.len() == 1 && cli.username.is_none() {
-            automatic::run(&client, &c, &path, automatic::Mode::Single)
-        } else {
             ensure_online(&client, &c, &cli, &mark)
         }
     };

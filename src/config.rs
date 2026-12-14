@@ -79,7 +79,7 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Self {
-            auto_switch: false,
+            auto_switch: true,
             interface: None,
             quota_gib: 300.,
             state_dir: None,
@@ -173,11 +173,7 @@ impl Config {
             );
         }
         ensure!(
-            !self.scheduler.auto_switch || !self.accounts.is_empty(),
-            "missing accounts"
-        );
-        ensure!(
-            self.scheduler.auto_switch || self.accounts.len() <= 1,
+            self.scheduler.auto_switch || self.accounts.values().filter(|b| b.enabled).count() <= 1,
             "set scheduler.auto_switch=true for multiple accounts"
         );
         let mut seen = std::collections::BTreeSet::new();

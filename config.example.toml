@@ -5,9 +5,9 @@ host = "10.0.0.55"
 interval_secs = 300
 cooldown_secs = 1800
 
-# 多账号时启用调度，再添加 B、C 等。每个启用的账号都将被实际登录。
+# 一个启用账号只保活，两个及以上自动轮登查余额并调度。
 [scheduler]
-auto_switch = false
+auto_switch = true
 quota_gib = 300
 max_age_secs = 86400
 buffer = 5

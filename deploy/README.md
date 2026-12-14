@@ -11,7 +11,7 @@ sudo install -m 0600 deploy/config.toml /etc/campus-login/config.toml
 sudoedit /etc/campus-login/config.toml
 ```
 
-首次安装才复制模板。填写 A 的账号密码即可使用单账号保活。需要[多账号自动切换](../README.md#多账号自动切换)时，取消 B 段的注释，填好凭据，设置 `auto_switch = true`。只添加获准用于服务器且允许占用会话的账号。
+首次安装才复制模板。填写 A 的账号密码即可使用单账号保活。需要[多账号自动切换](../README.md#多账号自动切换)时，取消 B 段的注释并填好凭据即可。调度默认开启，只启用一个账号时不会轮登。只添加获准用于服务器且允许占用会话的账号。
 
 ## 2. 检查配置和当前连接
 

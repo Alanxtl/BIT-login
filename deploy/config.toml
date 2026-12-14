@@ -12,7 +12,7 @@ server_cap = 40
 # server_cap = 40
 
 [scheduler]
-auto_switch = false
+auto_switch = true
 quota_gib = 300
 max_age_secs = 86400
 buffer = 5
